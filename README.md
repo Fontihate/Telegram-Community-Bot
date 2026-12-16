@@ -30,7 +30,7 @@
 | **Juego: La Pole** | Detección natural (Regex). Puntos, medallas, rachas y logros ("Francotirador"). |
 | **Resumen con IA** | Comando `!resumen` que usa **Ollama** para generar un resumen gracioso de las últimas horas. |
 | **GIFs Dinámicos** | Subida de GIFs por el Admin (privado) e invocación natural por palabra clave en el grupo. |
-| **Utilidades** | Clima (`!tiempo`), hora en China, variables dinámicas (`!set`/`!get`). |
+| **Utilidades** | Clima (`!tiempo`) y hora en China («hola china»). |
 
 ---
 
@@ -49,26 +49,20 @@
 
 1.  **Clona el repositorio:**
     ```bash
-    git clone https://github.com/tu_usuario/tu_repo.git
-    cd tu_repo
+    git clone https://github.com/Fontihate/Telegram-Community-Bot.git
+    cd Telegram-Community-Bot
     ```
 
-2.  **Genera los archivos de entorno:**
-    Ejecuta el script de configuración automática:
-    ```bash
-    python setup_environment.py
-    ```
-
-3.  **Configura las credenciales:**
-    Edita el archivo `.env` generado con tus claves reales:
+2.  **Configura las credenciales:**
+    Copia `.env.example` a `.env` y pon tus claves reales (`.env` no se sube a Git):
     ```env
     TELEGRAM_TOKEN=tu_token_de_botfather
     ADMIN_ID=tu_id_numerica
     ```
 
-4.  **Despliegue con Docker:**
+3.  **Despliegue con Docker:**
     ```bash
-    docker-compose up -d --build
+    docker compose up -d --build
     ```
 
 ---
@@ -96,11 +90,10 @@ El bot funciona mediante lenguaje natural y comandos específicos:
 ├── requirements.txt     # Dependencias Python
 ├── Dockerfile           # Imagen Docker
 ├── docker-compose.yml   # Orquestación
-├── setup_environment.py # Script de configuración inicial
-├── .env                 # Claves secretas (No subir a Git)
-├── datos_pole_v2.json   # Datos de usuarios y puntos (Auto-generado)
-├── gifs_dinamicos.json  # IDs de GIFs guardados (Auto-generado)
-└── historial.json       # Memoria a corto plazo para IA (Auto-generado)
+├── test_bot.py          # Pruebas: python test_bot.py
+├── .env.example         # Plantilla de las claves
+├── data/                # Puntos, GIFs e historial (Auto-generado)
+└── logs/                # Registro de errores (Auto-generado)
 ```
 
 ---

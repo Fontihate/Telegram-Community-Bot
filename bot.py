@@ -1,9 +1,10 @@
+import html
 import os
 import json
 import logging
 import random
-import shutil
 import re
+import threading
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any, TypedDict
 
@@ -12,18 +13,23 @@ import requests
 import telebot
 from telebot import types
 from dotenv import load_dotenv
-# NUEVA DEPENDENCIA
-import ollama 
+import ollama
 
 # --- 1. CARGA DE CONFIGURACIÓN ---
 load_dotenv()
+
+# Lo que hay que conservar va en estas carpetas: son los volúmenes de docker-compose.yml
+DATA_DIR = "data"
+LOG_DIR = "logs"
+os.makedirs(DATA_DIR, exist_ok=True)
+os.makedirs(LOG_DIR, exist_ok=True)
 
 # --- 2. LOGGING PROFESIONAL ---
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     handlers=[
-        logging.FileHandler("bot_errors.log", encoding='utf-8'),
+        logging.FileHandler(os.path.join(LOG_DIR, "bot_errors.log"), encoding='utf-8'),
         logging.StreamHandler()
     ]
 )
@@ -64,6 +70,36 @@ class PoleData(TypedDict):
     variables: Dict[str, str]
 
 # --- 5. GESTOR DE DATOS ---
+DATA_LOCK = threading.RLock()  # telebot atiende cada mensaje en un hilo: leer y guardar van juntos
+
+
+def data_path(name: str) -> str:
+    """Ruta en data/. Trae el archivo si una versión anterior lo dejó junto al bot."""
+    path = os.path.join(DATA_DIR, name)
+    if os.path.exists(name) and not os.path.exists(path):
+        os.replace(name, path)
+    return path
+
+
+def load_json(path: str, default: Any) -> Any:
+    try:
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+    except json.JSONDecodeError as e:  # se aparta: al guardar encima se perdería
+        logger.error(f"{path} está dañado ({e}). Copia en {path}.roto")
+        os.replace(path, f"{path}.roto")
+        return default
+
+
+def save_json(path: str, data: Any) -> None:
+    tmp = f"{path}.tmp"
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=4, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
 class DataManager:
     def __init__(self, filename: str):
         self.filename = filename
@@ -81,27 +117,12 @@ class DataManager:
         }
 
     def load(self) -> PoleData:
-        if not os.path.exists(self.filename):
-            return self._default_structure()
-        try:
-            with open(self.filename, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-                # Ensure keys exist for backward compatibility
-                if "ultimo_resumen" not in data["sistema"]:
-                    data["sistema"]["ultimo_resumen"] = None
-                return data
-        except (json.JSONDecodeError, IOError) as e:
-            logger.error(f"Error cargando datos: {e}")
-            return self._default_structure()
+        data = load_json(self.filename, None) or self._default_structure()
+        data["sistema"].setdefault("ultimo_resumen", None)
+        return data
 
     def save(self, data: PoleData) -> None:
-        temp_file = f"{self.filename}.tmp"
-        try:
-            with open(temp_file, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=4, ensure_ascii=False)
-            shutil.move(temp_file, self.filename)
-        except IOError as e:
-            logger.critical(f"Error guardando datos: {e}")
+        save_json(self.filename, data)
 
 # --- NUEVO: GESTOR DE HISTORIAL (MEMORIA A CORTO PLAZO) ---
 class HistoryManager:
@@ -112,47 +133,20 @@ class HistoryManager:
         self.filename = filename
         self.retention_seconds = retention_hours * 3600
     
-    def _load_history(self) -> Dict[str, List[dict]]:
-        if not os.path.exists(self.filename): return {}
-        try:
-            with open(self.filename, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except: return {}
-
-    def _save_history(self, data: Dict[str, List[dict]]):
-        temp_file = f"{self.filename}.tmp"
-        try:
-            with open(temp_file, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=4, ensure_ascii=False)
-            shutil.move(temp_file, self.filename)
-        except IOError as e:
-            logger.error(f"Error guardando historial: {e}")
-
     def add_message(self, chat_id: int, user_name: str, text: str, timestamp: datetime):
-        data = self._load_history()
         cid_str = str(chat_id)
-        
-        if cid_str not in data: data[cid_str] = []
-        
-        # Añadir mensaje
-        data[cid_str].append({
-            "user": user_name,
-            "text": text,
-            "time": timestamp.isoformat()
-        })
-        
-        # LIMPIEZA AUTOMÁTICA: Borramos mensajes viejos antes de guardar
         cutoff = timestamp - timedelta(seconds=self.retention_seconds)
-        data[cid_str] = [
-            msg for msg in data[cid_str] 
-            if datetime.fromisoformat(msg['time']) > cutoff
-        ]
-        
-        self._save_history(data)
+        with DATA_LOCK:
+            data = load_json(self.filename, {})
+            messages = data.get(cid_str, []) + [{"user": user_name, "text": text, "time": timestamp.isoformat()}]
+            # Los mensajes viejos se borran antes de guardar
+            data[cid_str] = [m for m in messages if datetime.fromisoformat(m['time']) > cutoff]
+            save_json(self.filename, data)
 
     def get_recent_text(self, chat_id: int, hours: int = 2) -> str:
         """Devuelve el texto formateado de las últimas X horas para la IA."""
-        data = self._load_history()
+        with DATA_LOCK:
+            data = load_json(self.filename, {})
         cid_str = str(chat_id)
         if cid_str not in data: return "No ha habido conversación reciente."
 
@@ -195,9 +189,6 @@ class OllamaService:
             return "🤖 Mi cerebro de IA ha fallado. A lo mejor los servidores están patata."
 
 # --- SERVICIOS EXISTENTES (POLE, CLIMA, GIF) ---
-# (Se omiten por brevedad, pero se incluyen en el archivo final completo al final)
-# ... (Clases PoleService, WeatherService, GifManager igual que antes) ...
-
 class PoleService:
     TITLES = [(300, "Ilitri Supremo 👑"), (100, "Piloto de F1 🏎️"), (50, "Shurmano de Bronce 🥉"), (10, "Conductor Novel 🚗"), (0, "Dominguero 🛵")]
     def __init__(self, data_manager: DataManager, timezone: str): self.dm = data_manager; self.tz = pytz.timezone(timezone)
@@ -215,10 +206,20 @@ class PoleService:
             data["sistema"]["fecha_actual"] = fecha_hoy; data["sistema"]["ganadores_hoy"] = []
         return data
     def attempt_pole(self, user_id: int, name: str) -> Dict[str, Any]:
+        with DATA_LOCK: return self._attempt_pole(user_id, name)
+    def start_summary(self, cooldown: timedelta) -> int:
+        """Reserva el resumen. Devuelve los minutos que faltan, o 0 si se puede hacer ya."""
+        with DATA_LOCK:
+            data = self.dm.load(); now = self._get_now(); last = data["sistema"]["ultimo_resumen"]
+            remaining = datetime.fromisoformat(last) + cooldown - now if last else timedelta(0)
+            if remaining > timedelta(0): return int(remaining.total_seconds() // 60) + 1
+            data["sistema"]["ultimo_resumen"] = now.isoformat(); self.dm.save(data)
+            return 0
+    def _attempt_pole(self, user_id: int, name: str) -> Dict[str, Any]:
         now = self._get_now(); data = self.dm.load(); data = self._check_resets(data, now)
         uid_str = str(user_id); ganadores = data["sistema"]["ganadores_hoy"]; response = {"success": False, "message": ""}
-        if len(ganadores) >= 3: response["message"] = f"🐢 Llegas tarde, {name}."; return response
-        if uid_str in ganadores: response["message"] = f"⛔ {name}, ya tienes medalla hoy."; return response
+        if len(ganadores) >= 3: response["message"] = f"🐢 Llegas tarde, {html.escape(name)}."; return response
+        if uid_str in ganadores: response["message"] = f"⛔ {html.escape(name)}, ya tienes medalla hoy."; return response
         puesto = len(ganadores) + 1; puntos_base = {1: 3, 2: 2, 3: 1}.get(puesto, 0)
         if uid_str not in data["usuarios"]: data["usuarios"][uid_str] = {"nombre": name, "puntos": 0, "racha": 0, "logros": [], "ultima_pole": ""}
         user = data["usuarios"][uid_str]; user["nombre"] = name
@@ -231,13 +232,14 @@ class PoleService:
         else: user["racha"] = 1
         user["ultima_pole"] = now.strftime("%Y-%m-%d"); total = puntos_base + bonus_precision + bonus_racha; user["puntos"] += total
         data["sistema"]["ganadores_hoy"].append(uid_str); self.dm.save(data)
-        medalla = ["🥇", "🥈", "🥉"][puesto-1]; response["success"] = True; response["message"] = f"{medalla} **{name}** suma +{total} pts.{logro_msg}{racha_msg}"
+        medalla = ["🥇", "🥈", "🥉"][puesto-1]; response["success"] = True; response["message"] = f"{medalla} <b>{html.escape(name)}</b> suma +{total} pts.{logro_msg}{racha_msg}"
         return response
     def get_ranking(self) -> str:
-        data = self.dm.load(); sorted_users = sorted(data["usuarios"].values(), key=lambda x: x['puntos'], reverse=True)
+        with DATA_LOCK: data = self._check_resets(self.dm.load(), self._get_now())  # si ha cambiado el mes, a cero
+        sorted_users = sorted(data["usuarios"].values(), key=lambda x: x['puntos'], reverse=True)
         if not sorted_users: return "Sin datos aún."
-        msg = "🏆 **CLASIFICACIÓN** 🏆\n\n"
-        for i, u in enumerate(sorted_users[:10], 1): msg += f"{i}. **{u['nombre']}**: {u['puntos']} pts | {self._get_title(u['puntos'])}\n"
+        msg = "🏆 <b>CLASIFICACIÓN</b> 🏆\n\n"
+        for i, u in enumerate(sorted_users[:10], 1): msg += f"{i}. <b>{html.escape(u['nombre'])}</b>: {u['puntos']} pts | {self._get_title(u['puntos'])}\n"
         return msg
 
 class WeatherService:
@@ -254,16 +256,13 @@ class WeatherService:
 class GifManager:
     def __init__(self, filename: str): self.filename = filename
     def load(self) -> Dict[str, List[str]]:
-        if not os.path.exists(self.filename): return {}
-        try: return json.load(open(self.filename, 'r', encoding='utf-8'))
-        except: return {}
+        with DATA_LOCK: return load_json(self.filename, {})
     def add_gif(self, category: str, file_id: str) -> bool:
-        data = self.load()
-        if category not in data: data[category] = []
-        if file_id in data[category]: return False
-        data[category].append(file_id)
-        try: json.dump(data, open(self.filename, 'w', encoding='utf-8'), indent=4, ensure_ascii=False); return True
-        except: return False
+        with DATA_LOCK:
+            data = self.load(); gifs = data.setdefault(category, [])
+            if file_id in gifs: return False
+            gifs.append(file_id); save_json(self.filename, data)
+            return True
 
 # --- CONTROLADOR PRINCIPAL (BOT) ---
 
@@ -274,13 +273,13 @@ def main():
     bot = telebot.TeleBot(Config.TOKEN)
     
     # Inicializar Servicios
-    pole_dm = DataManager("datos_pole_v2.json")
+    pole_dm = DataManager(data_path("datos_pole_v2.json"))
     pole_service = PoleService(pole_dm, Config.TIMEZONE)
     weather_service = WeatherService(Config.OWM_KEY)
-    gif_manager = GifManager("gifs_dinamicos.json")
+    gif_manager = GifManager(data_path("gifs_dinamicos.json"))
     
     # NUEVO: Inicializar Historial y Ollama
-    history_manager = HistoryManager("historial.json", retention_hours=3)
+    history_manager = HistoryManager(data_path("historial.json"), retention_hours=3)
     ollama_service = OllamaService(Config.OLLAMA_MODEL)
 
     # --- Manejadores Admin ---
@@ -289,19 +288,19 @@ def main():
     @bot.message_handler(content_types=['animation'], func=lambda m: m.chat.type == 'private' and is_admin(m))
     def handle_admin_gif(message: types.Message):
         file_id = message.animation.file_id
-        msg = bot.reply_to(message, "📥 **GIF detectado.**\n¿Categoría?", parse_mode="Markdown")
+        msg = bot.reply_to(message, "📥 <b>GIF detectado.</b>\n¿Categoría?", parse_mode="HTML")
         bot.register_next_step_handler(msg, process_gif_step, file_id)
 
     def process_gif_step(message: types.Message, file_id: str):
         if not message.text: return
         cat = message.text.strip().lower()
         if gif_manager.add_gif(cat, file_id): bot.send_message(message.chat.id, f"✅ Guardado en {cat}.")
-        else: bot.send_message(message.chat.id, "⚠️ Error o duplicado.")
+        else: bot.send_message(message.chat.id, "⚠️ Ese GIF ya está en la categoría.")
 
     # --- Manejadores Comandos ---
     @bot.message_handler(commands=['ranking'])
     def cmd_ranking(message: types.Message):
-        bot.send_message(message.chat.id, pole_service.get_ranking(), parse_mode="Markdown")
+        bot.send_message(message.chat.id, pole_service.get_ranking(), parse_mode="HTML")
 
     # --- Manejador Central ---
     @bot.message_handler(func=lambda m: True)
@@ -323,25 +322,10 @@ def main():
 
         # --- NUEVO: COMANDO RESUMEN ---
         if text_lower == "!resumen":
-            # 1. Check Cooldown
-            data = pole_dm.load()
-            last_summary_str = data["sistema"].get("ultimo_resumen")
-            
-            can_summarize = True
-            wait_msg = ""
-            
-            if last_summary_str:
-                last_time = datetime.fromisoformat(last_summary_str)
-                cooldown_end = last_time + timedelta(hours=2)
-                
-                if datetime.now(pytz.timezone(Config.TIMEZONE)) < cooldown_end:
-                    can_summarize = False
-                    remaining = cooldown_end - datetime.now(pytz.timezone(Config.TIMEZONE))
-                    minutes = int(remaining.total_seconds() / 60)
-                    wait_msg = f"⏳ ¡Paciencia! El resumen está recargando. Quedan unos {minutes} minutos."
-            
-            if not can_summarize:
-                bot.send_message(chat_id, wait_msg)
+            # 1. Cooldown: se reserva antes de generar, para que no se pidan dos a la vez
+            minutes = pole_service.start_summary(timedelta(hours=2))
+            if minutes:
+                bot.send_message(chat_id, f"⏳ ¡Paciencia! El resumen está recargando. Quedan unos {minutes} minutos.")
                 return
 
             # 2. Ejecutar Resumen
@@ -350,11 +334,8 @@ def main():
             history_text = history_manager.get_recent_text(chat_id, hours=2)
             summary = ollama_service.generate_summary(history_text)
             
-            bot.send_message(chat_id, f"📝 **RESUMEN DE LA SITUACIÓN:**\n\n{summary}", parse_mode="Markdown")
-            
-            # 3. Guardar nuevo timestamp
-            data["sistema"]["ultimo_resumen"] = datetime.now(pytz.timezone(Config.TIMEZONE)).isoformat()
-            pole_dm.save(data)
+            # 4096 caracteres es el máximo de Telegram
+            bot.send_message(chat_id, f"📝 RESUMEN DE LA SITUACIÓN:\n\n{summary}"[:4096])
             return
 
         # --- Lógica estándar ---
@@ -373,7 +354,7 @@ def main():
         # POLE (Regex)
         if re.search(r'\bpole\b', text_lower):
             result = pole_service.attempt_pole(message.from_user.id, message.from_user.first_name)
-            bot.send_message(chat_id, result["message"], parse_mode="Markdown")
+            bot.send_message(chat_id, result["message"], parse_mode="HTML")
             return
 
         # GIFS
