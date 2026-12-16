@@ -1,117 +1,71 @@
-# 🤖 Telegram Pole & IA Bot
+<div align="center">
 
-![Python](https://img.shields.io/badge/python-3.10+-3670A0?style=for-the-badge&logo=python&logoColor=ffdd54)
-![Telegram](https://img.shields.io/badge/Telegram-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)
-![Ollama](https://img.shields.io/badge/Ollama-LLM-000000?style=for-the-badge) 
-![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=for-the-badge&logo=docker&logoColor=white)
+# 🏁 Telegram Pole & IA Bot
 
----
+![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white) ![Telegram](https://img.shields.io/badge/Telegram-26A5E4?style=for-the-badge&logo=telegram&logoColor=white) ![Ollama](https://img.shields.io/badge/Ollama-000000?style=for-the-badge&logo=ollama&logoColor=white) ![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
 
-**Telegram Pole & IA Bot** es una solución robusta diseñada para dinamizar comunidades mediante gamificación e inteligencia artificial. Integra un sistema de puntos ("La Pole"), gestión dinámica de contenido y resúmenes automáticos usando modelos LLM locales (Ollama).
+[![test](https://github.com/Fontihate/Telegram-Community-Bot/actions/workflows/test.yml/badge.svg)](https://github.com/Fontihate/Telegram-Community-Bot/actions/workflows/test.yml)
 
----
+</div>
 
-## 🛠️ Stack Tecnológico
+Bot para animar grupos de Telegram: un juego diario por ver quién llega primero, resúmenes de la conversación con una IA que corre **en tu propio equipo**, GIFs por palabra clave y el tiempo.
 
-| Herramienta | Función |
+> **English:** Telegram bot for group chats: a daily "first!" game with points, streaks and rankings, funny conversation summaries from a local LLM (Ollama), keyword GIFs and weather. Runs in Docker.
+
+## ✨ Qué hace
+
+| Escribes | Responde |
 |---|---|
-| **Python 3.10+** | Lenguaje base con tipado estático. |
-| **pyTelegramBotAPI** | Librería principal de interacción con Telegram. |
-| **Ollama** | Motor de IA local para resúmenes (Llama3, Mistral, etc). |
-| **Docker** | Despliegue en contenedores para producción. |
-| **JSON** | Persistencia de datos ligera (Puntos, Historial, GIFs). |
+| `pole` en cualquier frase | Las tres primeras personas del día suman 3, 2 y 1 puntos, más los bonus de precisión y de racha |
+| `/ranking` | Clasificación del mes, con títulos |
+| `!resumen` | Resumen con guasa de las dos últimas horas (cada 2 h) |
+| `!tiempo 28001` | El tiempo en ese código postal |
+| `hola china` | La hora en China |
+| una palabra guardada | Uno de sus GIFs |
 
----
+Quien administra guarda los GIFs enviándoselos al bot por privado.
 
-## 🚀 Funcionalidades Principales
+## 🧭 Cómo funciona
 
-| Categoría | Descripción |
-|---|---|
-| **Juego: La Pole** | Detección natural (Regex). Puntos, medallas, rachas y logros ("Francotirador"). |
-| **Resumen con IA** | Comando `!resumen` que usa **Ollama** para generar un resumen gracioso de las últimas horas. |
-| **GIFs Dinámicos** | Subida de GIFs por el Admin (privado) e invocación natural por palabra clave en el grupo. |
-| **Utilidades** | Clima (`!tiempo`) y hora en China («hola china»). |
-
----
-
-## 📦 Instalación y Configuración
-
-### Prerrequisitos
-
-1.  **Ollama**: Debes tener Ollama instalado y un modelo descargado.
-    ```bash
-    # Ejemplo para descargar el modelo ligero
-    ollama pull llama3.2
-    ```
-2.  **Docker** (opcional pero recomendado).
-
-### Pasos
-
-1.  **Clona el repositorio:**
-    ```bash
-    git clone https://github.com/Fontihate/Telegram-Community-Bot.git
-    cd Telegram-Community-Bot
-    ```
-
-2.  **Configura las credenciales:**
-    Copia `.env.example` a `.env` y pon tus claves reales (`.env` no se sube a Git):
-    ```env
-    TELEGRAM_TOKEN=tu_token_de_botfather
-    ADMIN_ID=tu_id_numerica
-    ```
-
-3.  **Despliegue con Docker:**
-    ```bash
-    docker compose up -d --build
-    ```
-
----
-
-## 🎮 Comandos y Uso
-
-El bot funciona mediante lenguaje natural y comandos específicos:
-
-| Comando / Acción | Descripción |
-|---|---|
-| `pole` (en una frase) | Intenta hacer la pole del día. No requiere `/`. |
-| `!resumen` | Genera un resumen gracioso de la conversación reciente (Cooldown: 2h). |
-| `/ranking` | Muestra la clasificación mensual. |
-| `!tiempo <cp>` | Muestra el clima para el código postal indicado. |
-| `Admin (Privado)` | Envía un GIF al bot y este pedirá la categoría para guardarlo. |
-| `[Palabra Clave]` | Si alguien escribe una categoría de GIF guardada, el bot responderá con el GIF. |
-
----
-
-## 📁 Estructura del Proyecto
-
-```text
-.
-├── bot.py               # Lógica principal y handlers
-├── requirements.txt     # Dependencias Python
-├── Dockerfile           # Imagen Docker
-├── docker-compose.yml   # Orquestación
-├── test_bot.py          # Pruebas: python test_bot.py
-├── .env.example         # Plantilla de las claves
-├── data/                # Puntos, GIFs e historial (Auto-generado)
-└── logs/                # Registro de errores (Auto-generado)
+```mermaid
+flowchart LR
+    T([Grupo de Telegram]) --> B[Bot]
+    B --> P[Juego de la pole] --> D[(data/*.json)]
+    B --> H[Historial de 3 h] --> D
+    B -- !resumen --> O[Ollama, en local]
+    H -.-> O
+    B -- !tiempo --> W[OpenWeather]
 ```
 
----
+## 🚀 Instalar
 
-## 🤝 Contribuciones
+Necesitas [Ollama](https://ollama.com) con un modelo (`ollama pull llama3.2`) y un bot de [@BotFather](https://t.me/BotFather).
 
-Las contribuciones son bienvenidas. Por favor, asegúrate de actualizar los tests según corresponda.
+```bash
+git clone https://github.com/Fontihate/Telegram-Community-Bot.git
+cd Telegram-Community-Bot
+cp .env.example .env        # y pon tus claves
+docker compose up -d --build
+```
 
-1. Haz un **Fork**.
-2. Crea tu rama (`git checkout -b feature/NuevaMejora`).
-3. Commit tus cambios (`git commit -m 'Añade nueva funcionalidad'`).
-4. Push a la rama (`git push origin feature/NuevaMejora`).
-5. Abre un **Pull Request**.
+| Variable | Qué es |
+|---|---|
+| `TELEGRAM_TOKEN` | El token de BotFather |
+| `ADMIN_ID` | Tu id numérico de Telegram |
+| `OPENWEATHER_KEY` | Clave de OpenWeather, para `!tiempo` |
+| `OLLAMA_MODEL` | El modelo que has descargado |
+| `TIMEZONE` | Zona horaria, por ejemplo `Europe/Madrid` |
 
----
+## 🧠 Decisiones técnicas
+
+- **La conversación no sale de casa.** El resumen lo hace un modelo local y el historial se borra a las 3 horas.
+- **Sin condiciones de carrera.** Cada mensaje llega en un hilo distinto: leer y guardar van juntos bajo un cerrojo, así que una pole nunca se pierde.
+- **Los datos no se pisan.** Se escriben de forma atómica y, si un archivo aparece dañado, se aparta en vez de sobrescribirse.
+
+## 🧪 Pruebas
+
+`python test_bot.py`: no se conecta a Telegram ni a Ollama.
 
 ## 📄 Licencia
 
-Este proyecto está bajo la Licencia MIT.
-
-Hecho con ❤️ y Python.
+[MIT](LICENSE.txt) · Hecho por [Fontihate](https://github.com/Fontihate)

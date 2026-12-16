@@ -1,4 +1,5 @@
 """python test_bot.py: sin Telegram ni Ollama, en una carpeta temporal."""
+
 import json
 import os
 import tempfile
@@ -9,7 +10,9 @@ from unittest.mock import MagicMock, patch
 os.chdir(tempfile.mkdtemp())
 os.environ.update(TELEGRAM_TOKEN="1:x", ADMIN_ID="1", TIMEZONE="Europe/Madrid")
 with open("datos_pole_v2.json", "w") as f:  # datos de una versión anterior, junto al bot
-    json.dump({"sistema": {"fecha_actual": "", "mes_actual": "", "ganadores_hoy": []}, "usuarios": {}, "variables": {}}, f)
+    json.dump(
+        {"sistema": {"fecha_actual": "", "mes_actual": "", "ganadores_hoy": []}, "usuarios": {}, "variables": {}}, f
+    )
 import bot as b  # noqa: E402
 
 handlers = {}
@@ -20,7 +23,9 @@ with patch.object(b.telebot, "TeleBot", return_value=tg), patch.object(b.ollama,
 
 
 def say(text, uid, name):
-    handlers["handle_all"](NS(text=text, chat=NS(id=5, type="group"), from_user=NS(id=uid, first_name=name, is_bot=False)))
+    handlers["handle_all"](
+        NS(text=text, chat=NS(id=5, type="group"), from_user=NS(id=uid, first_name=name, is_bot=False))
+    )
     return tg.send_message.call_args
 
 
